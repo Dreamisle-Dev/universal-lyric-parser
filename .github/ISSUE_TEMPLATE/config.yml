@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: lyrics-without-credits
+    url: https://github.com/Dreameisle-Dev/lyrics-without-credits
+    about: 制作信息 / 版权 / 赞助文案的漏剔除或误剔除请前往 lyrics-without-credits 提交
+  - name: Dreamisle（音梦屿）主仓库
+    url: https://github.com/Dreameisle-Dev/Dreamisle-electron
+    about: 播放器本体问题请前往 Dreamisle 主仓库提交

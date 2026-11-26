@@ -1,0 +1,30 @@
+name: Bug
+description: 反馈解析错误、双语误拆/漏拆或逐字时间轴异常
+title: "[Bug] "
+labels: ["bug"]
+assignees: ["HuanMeng-official"]
+
+body:
+  - type: textarea
+    id: lrc
+    attributes:
+      label: 复现用原始 LRC 片段
+      description: 请原样粘贴包含时间戳的歌词片段（保留空格、括号和特殊字符）。
+      placeholder: |
+        [00:01.00]...
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际解析结果
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望解析结果
+    validations:
+      required: true

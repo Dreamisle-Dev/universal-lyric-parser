@@ -1,0 +1,19 @@
+name: Feature
+description: 提出新的 LRC 语法支持或解析改进建议
+title: "[Feature] "
+labels: ["enhancement"]
+assignees: ["HuanMeng-official"]
+
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景与需求
+      description: 说明希望支持的歌词格式或能力，并尽量附带真实样例。
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: 建议方案（可选）

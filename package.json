@@ -1,0 +1,51 @@
+{
+  "name": "universal-lyric-parser",
+  "version": "0.1.0",
+  "description": "Zero-dependency LRC parser with automatic bilingual splitting, fuzzy-timestamp merging, and enhanced word-level timing.",
+  "license": "MIT",
+  "author": "Dreamisle-Dev",
+  "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "import": "./src/index.js"
+    },
+    "./words": {
+      "types": "./types/index.d.ts",
+      "import": "./src/words.js"
+    }
+  },
+  "types": "./types/index.d.ts",
+  "files": [
+    "src",
+    "types",
+    "README.md",
+    "README.en.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "keywords": [
+    "lrc",
+    "lyrics",
+    "parser",
+    "bilingual",
+    "karaoke",
+    "enhanced-lrc",
+    "word-timing",
+    "music-player",
+    "dreamisle"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Dreameisle-Dev/universal-lyric-parser.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Dreameisle-Dev/universal-lyric-parser/issues"
+  },
+  "homepage": "https://github.com/Dreameisle-Dev/universal-lyric-parser#readme"
+}
