@@ -6,8 +6,8 @@
  * 且经 `finalizeWordsTimeline` 规范化后每个词均具有有限非负整数毫秒的 `time <= endTime`。
  */
 
-const WORD_TIME_GLOBAL_RE = /<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>/g;
-const WORD_TIME_TEST_RE = /<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>/;
+const WORD_TIME_GLOBAL_RE = /<(\d{1,3}):(\d{2})(?:[.:](\d+))?>/g;
+const WORD_TIME_TEST_RE = /<\d{1,3}:\d{2}(?:[.:]\d+)?>/;
 
 /** 行尾最后一词缺失显式结束时间时的估算参数（毫秒）。 */
 const DEFAULT_LAST_WORD_MIN_MS = 400;
@@ -75,8 +75,6 @@ export function parseEnhancedWords(rawText, lineStartTimeMs) {
         endTime: tagTime,
         text: chunk,
       });
-    } else if (rawTokens.length > 0 && rawTokens[rawTokens.length - 1].endTime === null) {
-      rawTokens[rawTokens.length - 1].endTime = tagTime;
     }
     currentTime = tagTime;
     lastIndex = match.index + match[0].length;
@@ -93,10 +91,24 @@ export function parseEnhancedWords(rawText, lineStartTimeMs) {
     trailingEndTime = currentTime;
   }
 
-  // 去掉整行首尾多余空白；词间纯空白片段并入前一个词，避免渲染时出现无文本高亮节点。
-  if (rawTokens.length > 0) {
+  // 去掉整行首尾纯空白片段及首尾多余空白，保证 words 拼接结果与 plainText 严格一致；
+  // 词间纯空白片段并入前一个词，避免渲染时出现无文本高亮节点。
+  while (rawTokens.length > 0) {
     rawTokens[0].text = rawTokens[0].text.replace(/^\s+/, '');
-    rawTokens[rawTokens.length - 1].text = rawTokens[rawTokens.length - 1].text.replace(/\s+$/, '');
+    if (rawTokens[0].text.length === 0) {
+      rawTokens.shift();
+    } else {
+      break;
+    }
+  }
+  while (rawTokens.length > 0) {
+    const lastIdx = rawTokens.length - 1;
+    rawTokens[lastIdx].text = rawTokens[lastIdx].text.replace(/\s+$/, '');
+    if (rawTokens[lastIdx].text.length === 0) {
+      rawTokens.pop();
+    } else {
+      break;
+    }
   }
 
   const words = [];

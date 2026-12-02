@@ -112,3 +112,65 @@ test('isCreditLine hook prevents credit lines from merging with or splitting int
     translation: undefined,
   });
 });
+
+test('splitBilingual: false skips inline splitting while preserving metadata, offset, words, and isCreditLine', () => {
+  const lrc = [
+    '[ti:Track]',
+    '[offset:100]',
+    '[00:01.00]<00:01.00>Hello <00:01.50>world | 你好世界',
+    '[00:02.00]Believer (信徒)',
+    '[00:03.00]Love 爱',
+    '[00:04.00]Yes 是',
+  ].join('\n');
+
+  const result = parse(lrc, { splitBilingual: false });
+  assert.deepEqual(result.metadata, { title: 'Track', offset: 100 });
+  assert.equal(result.lines.length, 4);
+  assert.equal(result.lines[0].time, 1100);
+  assert.equal(result.lines[0].text, 'Hello world | 你好世界');
+  assert.equal(result.lines[0].translation, undefined);
+  assert.ok(Array.isArray(result.lines[0].words) && result.lines[0].words.length === 2);
+  assert.equal(result.lines[1].text, 'Believer (信徒)');
+  assert.equal(result.lines[1].translation, undefined);
+  assert.equal(result.lines[2].text, 'Love 爱');
+  assert.equal(result.lines[2].translation, undefined);
+  assert.equal(result.lines[3].text, 'Yes 是');
+  assert.equal(result.lines[3].translation, undefined);
+});
+
+test('handles multi-bracket lines, rejects mismatched brackets, and avoids ReDoS backtracking', () => {
+  const lrc = [
+    '[00:01.00]Hello (feat. A) (你好)',
+    '[00:02.00]Hello (你好】',
+    '[00:03.00]Hello (feat. A) (Live)',
+  ].join('\n');
+
+  const { lines } = parse(lrc);
+  assert.deepEqual(lines, [
+    { time: 1000, text: 'Hello (feat. A)', translation: '你好' },
+    { time: 2000, text: 'Hello (你好】', translation: undefined },
+    { time: 3000, text: 'Hello (feat. A) (Live)', translation: undefined },
+  ]);
+
+  const start = performance.now();
+  const huge = `[00:01.00]${'a '.repeat(25000)}(unclosed`;
+  const parsedHuge = parse(huge);
+  const elapsed = performance.now() - start;
+  assert.equal(parsedHuge.lines.length, 1);
+  assert.ok(elapsed < 500, `Expected linear-time parsing, took ${elapsed.toFixed(1)}ms`);
+});
+
+test('splits 1-character cross-script translations in space-split mode', () => {
+  const lrc = [
+    '[00:01.00]Love 爱',
+    '[00:02.00]Yes 是',
+    '[00:03.00]爱 I',
+  ].join('\n');
+
+  const { lines } = parse(lrc);
+  assert.deepEqual(lines, [
+    { time: 1000, text: 'Love', translation: '爱' },
+    { time: 2000, text: 'Yes', translation: '是' },
+    { time: 3000, text: '爱', translation: 'I' },
+  ]);
+});

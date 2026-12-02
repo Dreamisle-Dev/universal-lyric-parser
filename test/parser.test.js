@@ -87,3 +87,30 @@ test('supports both numeric tolerance and options object as second argument', ()
   assert.equal(looseObj.lines.length, 1);
   assert.equal(looseObj.lines[0].translation, '你好');
 });
+
+test('supports 3-digit minutes, 4+ fractional digits, CR-only line endings, and strips trailing end-timestamps', () => {
+  const lrc = [
+    '[100:05.1234]Long track line',
+    '[00:10.00]Hello world[00:13.00]',
+    '[00:20.00][01:20.00]Repeated chorus [00:23.50]',
+  ].join('\r');
+
+  const { lines } = parse(lrc);
+  assert.deepEqual(lines, [
+    { time: 10000, text: 'Hello world', translation: undefined },
+    { time: 20000, text: 'Repeated chorus', translation: undefined },
+    { time: 80000, text: 'Repeated chorus', translation: undefined },
+    { time: 100 * 60000 + 5123, text: 'Long track line', translation: undefined },
+  ]);
+});
+
+test('getCurrentIndex returns -1 for non-finite time values', () => {
+  const lines = [
+    { time: 0, text: 'A' },
+    { time: 3000, text: 'B' },
+  ];
+  assert.equal(getCurrentIndex(lines, Number.NaN), -1);
+  assert.equal(getCurrentIndex(lines, Number.POSITIVE_INFINITY), -1);
+  assert.equal(getCurrentIndex(lines, Number.NEGATIVE_INFINITY), -1);
+  assert.equal(getCurrentIndex(lines, undefined), -1);
+});

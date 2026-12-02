@@ -22,6 +22,15 @@ import {
 const TRAILING_COLON_RE = /[:：]\s*$/;
 const DEFAULT_TIME_TOLERANCE_MS = 50;
 const NOOP_CREDIT_CHECK = () => false;
+const LEADING_TIME_RE = /^((?:\[\d{1,3}:\d{2}(?:[.:]\d+)?\]\s*)+)/;
+const TRAILING_TIME_RE = /(?:\s*\[\d{1,3}:\d{2}(?:[.:]\d+)?\])+$/;
+const BRACKET_PAIRS = new Map([
+  ['(', ')'],
+  ['（', '）'],
+  ['[', ']'],
+  ['{', '}'],
+  ['【', '】'],
+]);
 
 /**
  * 判断两条时间差在容差内的相邻行是否适合合并为「原文 + 翻译」。
@@ -56,6 +65,7 @@ function normalizeParseOptions(optionsOrTolerance) {
     return {
       timeToleranceMs: Math.max(0, optionsOrTolerance),
       isCreditLine: NOOP_CREDIT_CHECK,
+      splitBilingual: true,
     };
   }
   if (optionsOrTolerance && typeof optionsOrTolerance === 'object') {
@@ -69,41 +79,43 @@ function normalizeParseOptions(optionsOrTolerance) {
         typeof optionsOrTolerance.isCreditLine === 'function'
           ? optionsOrTolerance.isCreditLine
           : NOOP_CREDIT_CHECK,
+      splitBilingual: optionsOrTolerance.splitBilingual !== false,
     };
   }
   return {
     timeToleranceMs: DEFAULT_TIME_TOLERANCE_MS,
     isCreditLine: NOOP_CREDIT_CHECK,
+    splitBilingual: true,
   };
 }
 
 export class UniversalLyricParser {
-  static TIME_REGEX = /\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
-  static WORD_TIME_REGEX = /<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>/g;
+  static TIME_REGEX = /\[(\d{1,3}):(\d{2})(?:[.:](\d+))?\]/g;
+  static WORD_TIME_REGEX = /<\d{1,3}:\d{2}(?:[.:]\d+)?>/g;
   static META_TAG_REGEX = /^\[(ti|ar|al|by|offset):(.*)\]$/i;
-  static BRACKET_REGEX = /^(.+?)\s*[（\(\[\{【]([\p{L}\p{N}\s\p{P}]+?)[）\)\]\}】]$/u;
+  static BRACKET_REGEX = /^(.*\S)\s*([（(\[{【])([^()\[\]{}（）【】]+)([）)\]}】])$/u;
 
   /** CJK 汉字/日文假名/韩文谚文检测，用于判断括号内外是否发生文字体系切换。 */
   static HAN_KANA_HANGUL_REGEX = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}]/u;
 
   /** 跨文字体系空格跳变正则（西文↔东亚、日韩→汉字、阿拉伯/泰文/天城文/希伯来文↔拉丁/汉字）。 */
   static WEST_TO_EAST_REGEX =
-    /^([\p{sc=Latin}\p{sc=Cyrillic}\p{sc=Greek}\p{N}\p{P}\s]+?)\s+([\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}].+)$/u;
+    /^([\p{sc=Latin}\p{sc=Cyrillic}\p{sc=Greek}\p{N}\p{P}\s]+?)\s+([\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}].*)$/u;
   static EAST_TO_WEST_REGEX =
-    /^([\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}\p{N}\p{P}\s]+?)\s+([\p{sc=Latin}\p{sc=Cyrillic}].+)$/u;
+    /^([\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}\p{N}\p{P}\s]+?)\s+([\p{sc=Latin}\p{sc=Cyrillic}].*)$/u;
   static KOREAN_JAPANESE_TO_HAN_REGEX =
-    /^([\p{sc=Hangul}\p{sc=Hiragana}\p{sc=Katakana}\p{N}\p{P}\s]+?)\s+([\p{sc=Han}].+)$/u;
+    /^([\p{sc=Hangul}\p{sc=Hiragana}\p{sc=Katakana}\p{N}\p{P}\s]+?)\s+([\p{sc=Han}].*)$/u;
   static OTHER_SCRIPTS_REGEX =
-    /^([\p{sc=Arabic}\p{sc=Thai}\p{sc=Devanagari}\p{sc=Hebrew}\p{N}\p{P}\s]+?)\s+([\p{sc=Latin}\p{sc=Han}].+)$/u;
+    /^([\p{sc=Arabic}\p{sc=Thai}\p{sc=Devanagari}\p{sc=Hebrew}\p{N}\p{P}\s]+?)\s+([\p{sc=Latin}\p{sc=Han}].*)$/u;
   static WEST_TO_OTHER_SCRIPTS_REGEX =
-    /^([\p{sc=Latin}\p{sc=Han}\p{N}\p{P}\s]+?)\s+([\p{sc=Arabic}\p{sc=Thai}\p{sc=Devanagari}\p{sc=Hebrew}].+)$/u;
+    /^([\p{sc=Latin}\p{sc=Han}\p{N}\p{P}\s]+?)\s+([\p{sc=Arabic}\p{sc=Thai}\p{sc=Devanagari}\p{sc=Hebrew}].*)$/u;
 
   /**
    * 解析 LRC 文本为 `{ metadata, lines }`。
    *
    * @param {string} lrcContent LRC 原文（可含 UTF-8 BOM）
-   * @param {number | { timeToleranceMs?: number, isCreditLine?: (text: string) => boolean }} [optionsOrTolerance=50]
-   *   传入数字时表示同时间戳双语合并容差（毫秒）；传入对象时支持同时配置 `timeToleranceMs` 与 `isCreditLine`。
+   * @param {number | { timeToleranceMs?: number, isCreditLine?: (text: string) => boolean, splitBilingual?: boolean }} [optionsOrTolerance=50]
+   *   传入数字时表示同时间戳双语合并容差（毫秒）；传入对象时支持同时配置 `timeToleranceMs`、`isCreditLine` 与 `splitBilingual`。
    * @returns {{
    *   metadata: { title?: string, artist?: string, album?: string, by?: string, offset?: number },
    *   lines: Array<{ time: number, text: string, translation?: string, words?: Array<{ time: number, endTime: number, text: string }> }>
@@ -114,9 +126,10 @@ export class UniversalLyricParser {
       return { metadata: {}, lines: [] };
     }
 
-    const { timeToleranceMs, isCreditLine } = normalizeParseOptions(optionsOrTolerance);
+    const { timeToleranceMs, isCreditLine, splitBilingual } =
+      normalizeParseOptions(optionsOrTolerance);
     const normalizedText = lrcContent.charCodeAt(0) === 0xfeff ? lrcContent.slice(1) : lrcContent;
-    const rawLines = normalizedText.split(/\r?\n/);
+    const rawLines = normalizedText.split(/\r\n|\r|\n/);
     const metadata = {};
     const rawTimedEntries = [];
 
@@ -137,10 +150,13 @@ export class UniversalLyricParser {
         continue;
       }
 
-      const matches = [...trimmed.matchAll(this.TIME_REGEX)];
+      const leadingMatch = trimmed.match(LEADING_TIME_RE);
+      if (!leadingMatch) continue;
+
+      const matches = [...leadingMatch[1].matchAll(this.TIME_REGEX)];
       if (matches.length === 0) continue;
 
-      const rawBody = trimmed.replace(this.TIME_REGEX, '').trim();
+      const rawBody = trimmed.slice(leadingMatch[0].length).replace(TRAILING_TIME_RE, '').trim();
       const text = stripWordTimestamps(rawBody).trim();
       const firstTime =
         parseInt(matches[0][1], 10) * 60 * 1000 +
@@ -171,10 +187,12 @@ export class UniversalLyricParser {
     }
 
     // 阶段 3：全曲预检是否启用跨语种空格拆分，随后按时间戳升序排列（保持同时间戳相对顺序）。
-    const enableSpaceSplit = this._checkGlobalInlineSpaceFeature(
-      rawTimedEntries.map((e) => e.text),
-      isCreditLine
-    );
+    const enableSpaceSplit = splitBilingual
+      ? this._checkGlobalInlineSpaceFeature(
+          rawTimedEntries.map((e) => e.text),
+          isCreditLine
+        )
+      : false;
     rawTimedEntries.sort((a, b) => a.time - b.time);
 
     // 阶段 4：行内双语拆分与同时间戳容差内分段双语合并。
@@ -188,7 +206,9 @@ export class UniversalLyricParser {
         continue;
       }
 
-      const splitResult = this._splitInline(text, enableSpaceSplit, isCreditLine);
+      const splitResult = splitBilingual
+        ? this._splitInline(text, enableSpaceSplit, isCreditLine)
+        : { original: text };
       const lineWords =
         words && splitResult.original
           ? splitResult.translation
@@ -269,6 +289,17 @@ export class UniversalLyricParser {
     };
   }
 
+  /** 匹配行尾成对括号并校验开闭括号类型一致，避免多段括号或错配括号引发误拆与回溯。 */
+  static _matchBracket(text) {
+    const match = text.match(this.BRACKET_REGEX);
+    if (!match) return null;
+    if (BRACKET_PAIRS.get(match[2]) !== match[4]) return null;
+    const main = match[1].trim();
+    const inner = match[3].trim();
+    if (!main || !inner) return null;
+    return { main, inner };
+  }
+
   /**
    * 全曲预检：统计符合括号或跨语种空格跳变模型的有效行占比。
    * 仅当命中比例 >= 30% 时启用空格跳变拆分，避免在单语歌曲中把夹杂个别英文单词的句子误拆为双语。
@@ -282,7 +313,7 @@ export class UniversalLyricParser {
       validLines++;
 
       if (
-        this.BRACKET_REGEX.test(text) ||
+        this._matchBracket(text) !== null ||
         this.WEST_TO_EAST_REGEX.test(text) ||
         this.EAST_TO_WEST_REGEX.test(text) ||
         this.KOREAN_JAPANESE_TO_HAN_REGEX.test(text) ||
@@ -330,10 +361,9 @@ export class UniversalLyricParser {
       };
     }
 
-    const bracketMatch = text.match(this.BRACKET_REGEX);
+    const bracketMatch = this._matchBracket(text);
     if (bracketMatch) {
-      const main = bracketMatch[1].trim();
-      const inner = bracketMatch[2].trim();
+      const { main, inner } = bracketMatch;
       // 仅当正文不含 CJK/假名/谚文而括号内包含时视为译文（如 `Believer (信徒)`），
       // 避免把 `爱错 (Leehom Wang)`、`Something (Live)` 等标注误拆为翻译。
       if (this.HAN_KANA_HANGUL_REGEX.test(inner) && !this.HAN_KANA_HANGUL_REGEX.test(main)) {
@@ -372,7 +402,7 @@ export class UniversalLyricParser {
    */
   static getCurrentIndex(lines, currentTimeMs) {
     if (!lines || lines.length === 0) return -1;
-    if (currentTimeMs < lines[0].time) return -1;
+    if (!Number.isFinite(currentTimeMs) || currentTimeMs < lines[0].time) return -1;
 
     let low = 0;
     let high = lines.length - 1;

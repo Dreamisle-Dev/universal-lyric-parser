@@ -89,3 +89,25 @@ test('word helpers compute progress and handle direct calls cleanly', () => {
   assert.equal(computeWordProgress({ time: 1000, endTime: 1000 }, 1000), 0);
   assert.equal(computeWordProgress(null, 1000), 0);
 });
+
+test('trims pure-whitespace leading and trailing tokens so words.join matches plainText invariant', () => {
+  const samples = [
+    '   <00:01.00>  Hello<00:02.00> world<00:03.00>   ',
+    '<00:01.00> <00:01.20>  Alpha <00:02.00>Beta <00:02.50>   <00:03.00>',
+    '<00:01.00>Hello <00:02.00>   ',
+    '<00:01.1234>Four<00:02.5678>Digits',
+  ];
+
+  for (const raw of samples) {
+    const parsed = parseEnhancedWords(raw, 1000);
+    assert.ok(parsed.words && parsed.words.length > 0);
+    assert.equal(
+      parsed.words.map((w) => w.text).join(''),
+      parsed.text,
+      `Invariant broken for ${JSON.stringify(raw)}`
+    );
+  }
+
+  const blank = parseEnhancedWords('   <00:01.00>   <00:02.00>  ', 1000);
+  assert.deepEqual(blank, { text: '', words: undefined });
+});

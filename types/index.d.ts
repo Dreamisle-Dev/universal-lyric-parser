@@ -43,6 +43,8 @@ export interface ParseOptions {
    * bilingual inline splitting, the 30% space-split heuristic, and same-timestamp merging.
    */
   isCreditLine?: (text: string) => boolean;
+  /** Whether to perform inline bilingual splitting (default: true). */
+  splitBilingual?: boolean;
 }
 
 export declare class UniversalLyricParser {
@@ -99,7 +101,7 @@ export declare function sliceWordsByLength(
 
 export declare function finalizeWordsTimeline<
   T extends { time: number; words?: RawLyricWord[] },
->(lines: T[]): T[];
+>(lines: T[]): Array<Omit<T, 'words'> & { words?: LyricWord[] }>;
 
 export declare function computeWordProgress(
   word: Pick<LyricWord, 'time' | 'endTime'> | null | undefined,
