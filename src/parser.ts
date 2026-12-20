@@ -11,6 +11,8 @@
  */
 
 import {
+  type LyricWord,
+  type RawLyricWord,
   finalizeWordsTimeline,
   hasWordTimestamps,
   parseEnhancedWords,
@@ -19,12 +21,73 @@ import {
   stripWordTimestamps,
 } from './words.js';
 
+export interface LyricLine {
+  time: number;
+  text: string;
+  translation?: string;
+  words?: LyricWord[];
+}
+
+export interface LyricMetadata {
+  title?: string;
+  artist?: string;
+  album?: string;
+  by?: string;
+  offset?: number;
+}
+
+export interface ParsedLyrics {
+  metadata: LyricMetadata;
+  lines: LyricLine[];
+}
+
+export interface SyncLyricItem {
+  timestamp?: number;
+  text?: string;
+}
+
+export interface ParseOptions {
+  /** Fuzzy timestamp window in milliseconds for merging bilingual lines (default: 50). */
+  timeToleranceMs?: number;
+  /**
+   * Optional predicate marking credit/non-lyric lines so they are excluded from
+   * bilingual inline splitting, the 30% space-split heuristic, and same-timestamp merging.
+   */
+  isCreditLine?: (text: string) => boolean;
+  /** Whether to perform inline bilingual splitting (default: true). */
+  splitBilingual?: boolean;
+}
+
+interface NormalizedParseOptions {
+  timeToleranceMs: number;
+  isCreditLine: (text: string) => boolean;
+  splitBilingual: boolean;
+}
+
+interface RawTimedEntry {
+  time: number;
+  text: string;
+  words?: RawLyricWord[];
+}
+
+interface RawLyricLine {
+  time: number;
+  text: string;
+  translation?: string;
+  words?: RawLyricWord[];
+}
+
+interface InlineSplitResult {
+  original: string;
+  translation?: string;
+}
+
 const TRAILING_COLON_RE = /[:：]\s*$/;
 const DEFAULT_TIME_TOLERANCE_MS = 50;
-const NOOP_CREDIT_CHECK = () => false;
+const NOOP_CREDIT_CHECK = (_text: string): boolean => false;
 const LEADING_TIME_RE = /^((?:\[\d{1,3}:\d{2}(?:[.:]\d+)?\]\s*)+)/;
 const TRAILING_TIME_RE = /(?:\s*\[\d{1,3}:\d{2}(?:[.:]\d+)?\])+$/;
-const BRACKET_PAIRS = new Map([
+const BRACKET_PAIRS = new Map<string, string>([
   ['(', ')'],
   ['（', '）'],
   ['[', ']'],
@@ -39,7 +102,7 @@ const BRACKET_PAIRS = new Map([
  * - 前一条以冒号结尾而当前条不以冒号结尾（如说话人/声部提示 `合唱：` 后紧跟第一句歌词）；
  * - 前一条带有逐字时间轴且末字结束时间已落在当前行开始之前（属于顺序衔接的两句歌词）。
  */
-function isMergeableTranslationPair(existing, current) {
+function isMergeableTranslationPair(existing: RawLyricLine, current: RawLyricLine): boolean {
   if (!existing.text || existing.translation || !current.text || current.translation) {
     return false;
   }
@@ -50,7 +113,10 @@ function isMergeableTranslationPair(existing, current) {
 
   if (Array.isArray(existing.words) && existing.words.length > 0) {
     const lastWord = existing.words[existing.words.length - 1];
-    const existingEnd = Number.isFinite(lastWord.endTime) ? lastWord.endTime : lastWord.time;
+    const existingEnd =
+      typeof lastWord.endTime === 'number' && Number.isFinite(lastWord.endTime)
+        ? lastWord.endTime
+        : lastWord.time;
     if (existingEnd > existing.time && existingEnd <= current.time) {
       return false;
     }
@@ -60,7 +126,9 @@ function isMergeableTranslationPair(existing, current) {
 }
 
 /** 规范化 `parse` 的第二参数：兼容直接传毫秒数值或选项对象。 */
-function normalizeParseOptions(optionsOrTolerance) {
+function normalizeParseOptions(
+  optionsOrTolerance?: number | ParseOptions
+): NormalizedParseOptions {
   if (typeof optionsOrTolerance === 'number' && Number.isFinite(optionsOrTolerance)) {
     return {
       timeToleranceMs: Math.max(0, optionsOrTolerance),
@@ -90,38 +158,38 @@ function normalizeParseOptions(optionsOrTolerance) {
 }
 
 export class UniversalLyricParser {
-  static TIME_REGEX = /\[(\d{1,3}):(\d{2})(?:[.:](\d+))?\]/g;
-  static WORD_TIME_REGEX = /<\d{1,3}:\d{2}(?:[.:]\d+)?>/g;
-  static META_TAG_REGEX = /^\[(ti|ar|al|by|offset):(.*)\]$/i;
-  static BRACKET_REGEX = /^(.*\S)\s*([（(\[{【])([^()\[\]{}（）【】]+)([）)\]}】])$/u;
+  static TIME_REGEX: RegExp = /\[(\d{1,3}):(\d{2})(?:[.:](\d+))?\]/g;
+  static WORD_TIME_REGEX: RegExp = /<\d{1,3}:\d{2}(?:[.:]\d+)?>/g;
+  static META_TAG_REGEX: RegExp = /^\[(ti|ar|al|by|offset):(.*)\]$/i;
+  static BRACKET_REGEX: RegExp = /^(.*\S)\s*([（(\[{【])([^()\[\]{}（）【】]+)([）)\]}】])$/u;
 
   /** CJK 汉字/日文假名/韩文谚文检测，用于判断括号内外是否发生文字体系切换。 */
-  static HAN_KANA_HANGUL_REGEX = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}]/u;
+  static HAN_KANA_HANGUL_REGEX: RegExp =
+    /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}]/u;
 
   /** 跨文字体系空格跳变正则（西文↔东亚、日韩→汉字、阿拉伯/泰文/天城文/希伯来文↔拉丁/汉字）。 */
-  static WEST_TO_EAST_REGEX =
+  static WEST_TO_EAST_REGEX: RegExp =
     /^([\p{sc=Latin}\p{sc=Cyrillic}\p{sc=Greek}\p{N}\p{P}\s]+?)\s+([\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}].*)$/u;
-  static EAST_TO_WEST_REGEX =
+  static EAST_TO_WEST_REGEX: RegExp =
     /^([\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}\p{N}\p{P}\s]+?)\s+([\p{sc=Latin}\p{sc=Cyrillic}].*)$/u;
-  static KOREAN_JAPANESE_TO_HAN_REGEX =
+  static KOREAN_JAPANESE_TO_HAN_REGEX: RegExp =
     /^([\p{sc=Hangul}\p{sc=Hiragana}\p{sc=Katakana}\p{N}\p{P}\s]+?)\s+([\p{sc=Han}].*)$/u;
-  static OTHER_SCRIPTS_REGEX =
+  static OTHER_SCRIPTS_REGEX: RegExp =
     /^([\p{sc=Arabic}\p{sc=Thai}\p{sc=Devanagari}\p{sc=Hebrew}\p{N}\p{P}\s]+?)\s+([\p{sc=Latin}\p{sc=Han}].*)$/u;
-  static WEST_TO_OTHER_SCRIPTS_REGEX =
+  static WEST_TO_OTHER_SCRIPTS_REGEX: RegExp =
     /^([\p{sc=Latin}\p{sc=Han}\p{N}\p{P}\s]+?)\s+([\p{sc=Arabic}\p{sc=Thai}\p{sc=Devanagari}\p{sc=Hebrew}].*)$/u;
 
   /**
    * 解析 LRC 文本为 `{ metadata, lines }`。
    *
-   * @param {string} lrcContent LRC 原文（可含 UTF-8 BOM）
-   * @param {number | { timeToleranceMs?: number, isCreditLine?: (text: string) => boolean, splitBilingual?: boolean }} [optionsOrTolerance=50]
+   * @param lrcContent LRC 原文（可含 UTF-8 BOM）
+   * @param optionsOrTolerance
    *   传入数字时表示同时间戳双语合并容差（毫秒）；传入对象时支持同时配置 `timeToleranceMs`、`isCreditLine` 与 `splitBilingual`。
-   * @returns {{
-   *   metadata: { title?: string, artist?: string, album?: string, by?: string, offset?: number },
-   *   lines: Array<{ time: number, text: string, translation?: string, words?: Array<{ time: number, endTime: number, text: string }> }>
-   * }}
    */
-  static parse(lrcContent, optionsOrTolerance = DEFAULT_TIME_TOLERANCE_MS) {
+  static parse(
+    lrcContent: string,
+    optionsOrTolerance: number | ParseOptions = DEFAULT_TIME_TOLERANCE_MS
+  ): ParsedLyrics {
     if (!lrcContent || typeof lrcContent !== 'string') {
       return { metadata: {}, lines: [] };
     }
@@ -130,8 +198,8 @@ export class UniversalLyricParser {
       normalizeParseOptions(optionsOrTolerance);
     const normalizedText = lrcContent.charCodeAt(0) === 0xfeff ? lrcContent.slice(1) : lrcContent;
     const rawLines = normalizedText.split(/\r\n|\r|\n/);
-    const metadata = {};
-    const rawTimedEntries = [];
+    const metadata: LyricMetadata = {};
+    const rawTimedEntries: RawTimedEntry[] = [];
 
     // 阶段 1：提取元数据标签与全部带时间戳的原始条目（单行多时间戳展开为多条并同步平移逐字时间）。
     for (const line of rawLines) {
@@ -196,7 +264,7 @@ export class UniversalLyricParser {
     rawTimedEntries.sort((a, b) => a.time - b.time);
 
     // 阶段 4：行内双语拆分与同时间戳容差内分段双语合并。
-    const result = [];
+    const result: RawLyricLine[] = [];
 
     for (const entry of rawTimedEntries) {
       const { time, text, words } = entry;
@@ -215,7 +283,7 @@ export class UniversalLyricParser {
             ? sliceWordsByLength(words, splitResult.original.length)
             : words
           : undefined;
-      const currentItem = {
+      const currentItem: RawLyricLine = {
         time,
         text: splitResult.original,
         translation: splitResult.translation,
@@ -290,7 +358,7 @@ export class UniversalLyricParser {
   }
 
   /** 匹配行尾成对括号并校验开闭括号类型一致，避免多段括号或错配括号引发误拆与回溯。 */
-  static _matchBracket(text) {
+  private static _matchBracket(text: string): { main: string; inner: string } | null {
     const match = text.match(this.BRACKET_REGEX);
     if (!match) return null;
     if (BRACKET_PAIRS.get(match[2]) !== match[4]) return null;
@@ -304,7 +372,10 @@ export class UniversalLyricParser {
    * 全曲预检：统计符合括号或跨语种空格跳变模型的有效行占比。
    * 仅当命中比例 >= 30% 时启用空格跳变拆分，避免在单语歌曲中把夹杂个别英文单词的句子误拆为双语。
    */
-  static _checkGlobalInlineSpaceFeature(texts, isCreditLine = NOOP_CREDIT_CHECK) {
+  private static _checkGlobalInlineSpaceFeature(
+    texts: readonly string[],
+    isCreditLine: (text: string) => boolean = NOOP_CREDIT_CHECK
+  ): boolean {
     let validLines = 0;
     let matchedLines = 0;
 
@@ -331,7 +402,11 @@ export class UniversalLyricParser {
    * 单行行内双语拆分调度器。
    * 按置信度从高到低依次检查：显式分隔符（`\u2009` / `\t` / ` | `）→ 跨文字体系括号译文 → 空格语种跳变。
    */
-  static _splitInline(text, enableSpaceSplit, isCreditLine = NOOP_CREDIT_CHECK) {
+  private static _splitInline(
+    text: string,
+    enableSpaceSplit: boolean,
+    isCreditLine: (text: string) => boolean = NOOP_CREDIT_CHECK
+  ): InlineSplitResult {
     if (!text) return { original: '' };
 
     // 制作信息行保持完整（如 `Publisher / 发行商：XXX`），交由调用方或过滤器处理。
@@ -396,11 +471,10 @@ export class UniversalLyricParser {
    * 二分查找当前播放时刻 `currentTimeMs` 对应的激活歌词行下标。
    * 列表为空或尚未到达第一行时间时返回 `-1`。
    *
-   * @param {readonly { time: number }[]} lines 按 `time` 升序排列的歌词行数组
-   * @param {number} currentTimeMs 当前播放位置（毫秒）
-   * @returns {number}
+   * @param lines 按 `time` 升序排列的歌词行数组
+   * @param currentTimeMs 当前播放位置（毫秒）
    */
-  static getCurrentIndex(lines, currentTimeMs) {
+  static getCurrentIndex(lines: readonly Pick<LyricLine, 'time'>[], currentTimeMs: number): number {
     if (!lines || lines.length === 0) return -1;
     if (!Number.isFinite(currentTimeMs) || currentTimeMs < lines[0].time) return -1;
 
@@ -424,11 +498,8 @@ export class UniversalLyricParser {
 
 /**
  * 将毫秒时间戳数组（如音频内嵌同步歌词 `[{ timestamp, text }]`）序列化为标准 LRC 文本。
- *
- * @param {readonly { timestamp?: number, text?: string }[]} syncText
- * @returns {string}
  */
-export function formatSyncLyricsToLrc(syncText) {
+export function formatSyncLyricsToLrc(syncText: readonly SyncLyricItem[]): string {
   if (!Array.isArray(syncText) || syncText.length === 0) return '';
 
   return syncText
@@ -444,17 +515,19 @@ export function formatSyncLyricsToLrc(syncText) {
 
 /**
  * 直接解析毫秒时间戳同步歌词数组，使其与 LRC 文本复用同一套行内双语拆分与容差合并逻辑。
- *
- * @param {readonly { timestamp?: number, text?: string }[]} syncText
- * @param {number | { timeToleranceMs?: number, isCreditLine?: (text: string) => boolean }} [optionsOrTolerance=50]
  */
-export function parseSyncLyrics(syncText, optionsOrTolerance = DEFAULT_TIME_TOLERANCE_MS) {
+export function parseSyncLyrics(
+  syncText: readonly SyncLyricItem[],
+  optionsOrTolerance: number | ParseOptions = DEFAULT_TIME_TOLERANCE_MS
+): ParsedLyrics {
   const lrcText = formatSyncLyricsToLrc(syncText);
   if (!lrcText) return { metadata: {}, lines: [] };
   return UniversalLyricParser.parse(lrcText, optionsOrTolerance);
 }
 
-export const parse = UniversalLyricParser.parse.bind(UniversalLyricParser);
-export const getCurrentIndex = UniversalLyricParser.getCurrentIndex.bind(UniversalLyricParser);
+export const parse: typeof UniversalLyricParser.parse =
+  UniversalLyricParser.parse.bind(UniversalLyricParser);
+export const getCurrentIndex: typeof UniversalLyricParser.getCurrentIndex =
+  UniversalLyricParser.getCurrentIndex.bind(UniversalLyricParser);
 
 export default UniversalLyricParser;

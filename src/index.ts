@@ -6,12 +6,19 @@
  */
 
 import UniversalLyricParser, {
+  type LyricLine,
+  type LyricMetadata,
+  type ParseOptions,
+  type ParsedLyrics,
+  type SyncLyricItem,
   formatSyncLyricsToLrc,
   getCurrentIndex,
   parse,
   parseSyncLyrics,
 } from './parser.js';
 import {
+  type LyricWord,
+  type RawLyricWord,
   computeWordProgress,
   finalizeWordsTimeline,
   hasWordTimestamps,
@@ -20,6 +27,16 @@ import {
   sliceWordsByLength,
   stripWordTimestamps,
 } from './words.js';
+
+export type {
+  LyricWord,
+  RawLyricWord,
+  LyricLine,
+  LyricMetadata,
+  ParsedLyrics,
+  SyncLyricItem,
+  ParseOptions,
+};
 
 export {
   UniversalLyricParser,

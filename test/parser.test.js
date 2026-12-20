@@ -5,7 +5,7 @@ import UniversalLyricParser, {
   getCurrentIndex,
   parse,
   parseSyncLyrics,
-} from '../src/index.js';
+} from '../dist/index.js';
 
 test('parses metadata tags, BOM, multiple timestamps per line, and offset adjustment', () => {
   const lrc = [

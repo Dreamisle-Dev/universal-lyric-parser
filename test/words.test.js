@@ -9,7 +9,7 @@ import {
   shiftWords,
   sliceWordsByLength,
   stripWordTimestamps,
-} from '../src/index.js';
+} from '../dist/index.js';
 
 test('detects and strips enhanced word timestamps', () => {
   const raw = '<00:01.00>素<00:01.20>胚<00:01.50>勾勒';

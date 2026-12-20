@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parse } from '../src/index.js';
+import { parse } from '../dist/index.js';
 
 test('splits explicit inline delimiters (thin space, tab, pipe)', () => {
   const lrc = [
