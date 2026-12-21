@@ -111,3 +111,16 @@ test('trims pure-whitespace leading and trailing tokens so words.join matches pl
   const blank = parseEnhancedWords('   <00:01.00>   <00:02.00>  ', 1000);
   assert.deepEqual(blank, { text: '', words: undefined });
 });
+
+test('does not stretch previous word endTime across timed inter-word whitespace pauses', () => {
+  const lrc = '[00:10.00]<00:10.00>Wait<00:10.40> <00:13.40>for <00:13.80>me<00:14.20>';
+  const { lines } = parse(lrc);
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].text, 'Wait for me');
+  assert.deepEqual(lines[0].words, [
+    { time: 10000, endTime: 10400, text: 'Wait ' },
+    { time: 13400, endTime: 13800, text: 'for ' },
+    { time: 13800, endTime: 14200, text: 'me' },
+  ]);
+  assert.equal(lines[0].words.map((w) => w.text).join(''), lines[0].text);
+});

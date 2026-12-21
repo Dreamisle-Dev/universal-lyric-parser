@@ -124,8 +124,9 @@ export function parseEnhancedWords(
     if (token.text.length === 0) continue;
     if (/^\s+$/.test(token.text) && words.length > 0) {
       const prev = words[words.length - 1];
+      // 只把空白文本并入前词以维持纯文本拼接不变量，不覆盖前词已有的闭合 endTime，
+      // 避免词间休止符（如 `<00:10.00>Wait<00:10.40> <00:13.40>for`）把前词拖长到休止结束。
       prev.text += token.text;
-      if (token.endTime !== null) prev.endTime = token.endTime;
       continue;
     }
     words.push(token);
